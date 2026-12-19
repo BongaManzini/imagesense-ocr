@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>Pricing – ImageSense OCR</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur-md">
+    <div class="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between">
+      <a href="/" class="text-lg font-extrabold text-white">ImageSense <span class="text-indigo-400">OCR</span></a>
+      <div class="flex items-center gap-3 text-xs">
+        <span class="px-3 py-1 rounded-full bg-slate-800 border border-slate-700 font-mono">Plan: {{ current_plan.name }}</span>
+        <a href="/" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">Back to Tool</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 py-12">
+    <div class="text-center mb-10">
+      <h1 class="text-3xl font-extrabold text-white">Simple, Transparent SMME Pricing</h1>
+      <p class="text-sm text-slate-400 mt-2">Start free with zero login. Upgrade when you need Sage, Xero, QuickBooks, or Cloud VLM.</p>
+    </div>
+
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}
+        <div class="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-sm">
+          {{ messages[0] }}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div class="bg-slate-900/70 border border-slate-800 rounded-3xl p-8">
+        <h2 class="text-xl font-bold text-white">Free Guest</h2>
+        <p class="text-3xl font-extrabold text-slate-200 mt-2">R0 <span class="text-sm font-normal text-slate-400">/ month</span></p>
+        <ul class="mt-6 space-y-2.5 text-sm text-slate-300">
+          <li>• Zero login required</li>
+          <li>• Up to 3 files per batch, 10 MB max, 3 PDF pages</li>
+          <li>• 100% offline-only local Tesseract + OpenCV OCR</li>
+          <li>• CSV, JSON & basic Excel (.xlsx) exports</li>
+          <li>• 1-hour automatic POPIA file purge</li>
+        </ul>
+        <a href="/" class="mt-8 block text-center py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm">Continue Free</a>
+      </div>
+
+      <div class="bg-gradient-to-b from-indigo-950/60 to-slate-900/80 border border-indigo-500/50 rounded-3xl p-8 shadow-2xl">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xl font-bold text-white">Pro SMME</h2>
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">Recommended</span>
+        </div>
+        <p class="text-3xl font-extrabold text-white mt-2">R199 <span class="text-sm font-normal text-slate-400">/ month</span></p>
+        <ul class="mt-6 space-y-2.5 text-sm text-slate-200">
+          <li>• Up to 25 files per batch, 128 MB max, 25 PDF pages</li>
+          <li>• Direct Sage Pastel, Xero & QuickBooks Online exports</li>
+          <li>• Full Excel Audit Trail & cell provenance</li>
+          <li>• Optional Cloud VLM refinement (explicit consent)</li>
+          <li>• 48-hour retention + priority async queue</li>
+        </ul>
+        <button id="upgrade-btn" onclick="startCheckout()" class="mt-8 w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm cursor-pointer">
+          Upgrade to Pro
+        </button>
+        <p id="checkout-msg" class="text-xs text-emerald-300 mt-3 hidden"></p>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    async function startCheckout() {
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+      const res = await fetch('/api/billing/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({ plan_id: 'pro' })
+      });
+      const data = await res.json();
+      const msg = document.getElementById('checkout-msg');
+      if (data.success && msg) {
+        msg.textContent = `Checkout session created (${data.provider}: ${data.session_id}).`;
+        msg.classList.remove('hidden');
+      }
+    }
+  </script>
+</body>
+</html>

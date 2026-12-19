@@ -51,11 +51,34 @@ def repair_numeric_ocr_confusions(text: str) -> str:
     return t
 
 
-def parse_number_safe(val: Any) -> Optional[float]:
+def _normalize_numeric_separators(s: str, decimal_locale: str = "auto") -> str:
+    """Normalizes US (1,250.00) and European/ZA (1.250,00 or 12,50) number formatting."""
+    s = s.replace(" ", "")
+    if decimal_locale == "comma":
+        return s.replace(".", "").replace(",", ".")
+    if decimal_locale == "dot":
+        return s.replace(",", "")
+
+    # Auto-detect separator convention
+    if "," in s and "." in s:
+        # Whichever separator appears last is the decimal separator
+        if s.rfind(",") > s.rfind("."):
+            return s.replace(".", "").replace(",", ".")
+        return s.replace(",", "")
+    if "," in s:
+        # Single comma followed by 1-2 digits (e.g. "12,50" or "12,5") -> comma decimal
+        if re.search(r",\d{1,2}$", s) and s.count(",") == 1:
+            return s.replace(",", ".")
+        return s.replace(",", "")
+    return s
+
+
+def parse_number_safe(val: Any, decimal_locale: str = "auto") -> Optional[float]:
     """
     Safely extracts a float value from text.
-    Handles currency symbols ($120.00, R240.50, €50), comma separators (1,250.00),
-    negative numbers in parentheses (150.00), and OCR letter confusions.
+    Handles currency symbols ($120.00, R240.50, €50), US and comma-decimal
+    separators (1,250.00 and 1.250,00 / 12,50), negative numbers in parentheses
+    (150.00), and OCR letter confusions.
     """
     if val is None:
         return None
@@ -77,8 +100,7 @@ def parse_number_safe(val: Any) -> Optional[float]:
 
     # Strip currency symbols and spaces
     s = CURRENCY_REGEX.sub("", s).strip()
-    # Remove thousand commas or spaces
-    s = s.replace(",", "").replace(" ", "")
+    s = _normalize_numeric_separators(s, decimal_locale=decimal_locale)
 
     # Match numeric float / int
     m = re.search(r"^-?\d+(\.\d+)?$", s)
@@ -91,9 +113,10 @@ def parse_number_safe(val: Any) -> Optional[float]:
     return None
 
 
-def parse_date_safe(val: str) -> Tuple[Optional[str], bool]:
+def parse_date_safe(val: str, date_order: str = "DMY") -> Tuple[Optional[str], bool]:
     """
     Attempts to parse and standardize date strings into ISO YYYY-MM-DD.
+    date_order: 'DMY' (default, day-first) or 'MDY' (month-first).
     Returns (standardized_date_str_or_None, is_valid).
     """
     if not val:
@@ -103,8 +126,13 @@ def parse_date_safe(val: str) -> Tuple[Optional[str], bool]:
     # Strip prefixes like "Date:", "Dated:"
     s = re.sub(r"^(date|dated|invoice date|delivery date)[:\s]+", "", s, flags=re.I).strip()
 
+    slash_formats = (
+        ["%m/%d/%Y", "%d/%m/%Y", "%m-%d-%Y", "%d-%m-%Y"]
+        if date_order.upper() == "MDY"
+        else ["%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y"]
+    )
     date_formats = [
-        "%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%Y/%m/%d",
+        "%Y-%m-%d", *slash_formats, "%Y/%m/%d",
         "%d %B %Y", "%d %b %Y", "%B %d, %Y", "%b %d, %Y",
         "%d-%b-%Y", "%d-%B-%Y", "%Y.%m.%d", "%d.%m.%Y"
     ]
@@ -346,6 +374,22 @@ def audit_document_table(
                     "suggested_fix": ""
                 })
 
+    # 1b. Bank Statement Running-Balance Verification
+    balance_checks: List[Dict[str, Any]] = []
+    balance_stats: Dict[str, int] = {"total_rows": 0, "passed": 0, "failed": 0, "skipped": 0}
+    if schema_id == "bank_statement":
+        from imagesense.accounting import bank_parsers
+        balance_checks, balance_stats, bal_flagged = bank_parsers.verify_running_balance(table_data)
+        for bf in bal_flagged:
+            flagged_cells.append({
+                "row": bf["row"],
+                "col": bf["col"],
+                "type": "balance_mismatch",
+                "severity": "error",
+                "message": bf["reason"],
+                "suggested_fix": ""
+            })
+
     # Determine overall document audit status
     has_errors = any(f["severity"] == "error" for f in flagged_cells)
     has_warnings = any(f["severity"] == "warning" for f in flagged_cells)
@@ -383,6 +427,8 @@ def audit_document_table(
         "summary_text": summary_text,
         "math_checks": math_checks,
         "math_summary": math_stats,
+        "balance_checks": balance_checks,
+        "balance_summary": balance_stats,
         "date_checks": date_checks,
         "flagged_cells": flagged_cells,
         "flagged_count": len(flagged_cells)
@@ -424,3 +470,54 @@ def auto_repair_table(
                 changelog.append(f"Row {r_idx+1}, Col {c_idx+1}: Fixed OCR character confusion '{val}' -> '{repaired_val}'")
 
     return repaired, changelog
+
+
+def build_cell_provenance(
+    table_data: List[List[str]],
+    source: str = "ocr_raw",
+    actor: str = "system"
+) -> List[Dict[str, Any]]:
+    """Builds initial cell-level provenance records for a table."""
+    ts = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    entries: List[Dict[str, Any]] = []
+    for r_idx, row in enumerate(table_data):
+        for c_idx, val in enumerate(row):
+            entries.append({
+                "row": r_idx,
+                "col": c_idx,
+                "value": "" if val is None else str(val),
+                "source": source,
+                "updated_at": ts,
+                "actor": actor,
+            })
+    return entries
+
+
+def merge_cell_provenance(
+    previous: Optional[List[Dict[str, Any]]],
+    new_table: List[List[str]],
+    source: str,
+    actor: str = "system"
+) -> List[Dict[str, Any]]:
+    """Updates provenance records only for cells whose value changed."""
+    if not previous:
+        return build_cell_provenance(new_table, source=source, actor=actor)
+    ts = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    prev_map = {(int(e["row"]), int(e["col"])): e for e in previous if "row" in e and "col" in e}
+    merged: List[Dict[str, Any]] = []
+    for r_idx, row in enumerate(new_table):
+        for c_idx, val in enumerate(row):
+            val_str = "" if val is None else str(val)
+            old_entry = prev_map.get((r_idx, c_idx))
+            if old_entry and old_entry.get("value") == val_str:
+                merged.append(old_entry)
+            else:
+                merged.append({
+                    "row": r_idx,
+                    "col": c_idx,
+                    "value": val_str,
+                    "source": source,
+                    "updated_at": ts,
+                    "actor": actor,
+                })
+    return merged

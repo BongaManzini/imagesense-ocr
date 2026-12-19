@@ -1,0 +1,4 @@
+*Vendor,*InvoiceNo,*InvoiceDate,*DueDate,*Terms,*Location,*Item,*Description,*Quantity,*Rate,*Amount,*TaxCode
+Ubuntu Wholesalers,BILL-2026-001,2026-12-19,,Net 30,Main,SKU-001,2L Cooking Oil,2,45.50,91.00,Standard
+Ubuntu Wholesalers,BILL-2026-001,2026-12-19,,Net 30,Main,SKU-002,10kg Maize Meal,1,120.00,120.00,Standard
+Ubuntu Wholesalers,BILL-2026-001,2026-12-19,,Net 30,Main,SKU-003,Damaged Stock Credit Note,1,-35.00,-35.00,Standard

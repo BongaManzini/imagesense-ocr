@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Privacy & POPIA Notice – ImageSense OCR</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur-md">
+    <div class="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between">
+      <a href="/" class="text-lg font-extrabold text-white">ImageSense <span class="text-indigo-400">OCR</span></a>
+      <div class="flex items-center gap-3 text-xs">
+        <a href="/pricing" class="text-slate-300 hover:text-white">Pricing</a>
+        <a href="/" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">Back to Tool</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-4xl mx-auto px-4 py-10 space-y-6">
+    <div>
+      <span class="px-3 py-1 rounded-full text-xs font-mono bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+        Active Mode: {{ "Local Offline Only" if privacy_mode == "offline_only" else "Cloud VLM Opt-In Enabled" }} • Retention: {{ retention_hours|int }}h
+      </span>
+      <h1 class="text-3xl font-extrabold text-white mt-3">Privacy, POPIA & Terms Summary</h1>
+      <p class="text-sm text-slate-400 mt-1">Clear, honest facts about how ImageSense-OCR handles your documents.</p>
+    </div>
+
+    <section class="bg-slate-900/70 border border-slate-800 rounded-2xl p-6 space-y-3 text-sm text-slate-300">
+      <h2 class="text-base font-bold text-white">1. What Stays Strictly On-Server (<code>offline_only</code> Default)</h2>
+      <p>By default, all OCR (Tesseract 5 + OpenCV), math verification, and spreadsheet exports run locally on our server. No slip images, OCR text, or financial amounts are sent to third-party AI APIs.</p>
+
+      <h2 class="text-base font-bold text-white pt-2">2. What Leaves the Server (Optional <code>cloud_vlm</code>)</h2>
+      <p>Only if <code>IMAGESENSE_PRIVACY_MODE=cloud_vlm</code> is enabled and a Pro user explicitly triggers Cloud VLM refinement are extracted tables, text excerpts, and/or preprocessed images sent over TLS to Google Gemini. Keep <code>offline_only</code> if your documents cannot cross borders under POPIA Section 72.</p>
+
+      <h2 class="text-base font-bold text-white pt-2">3. Automatic Retention & Purge</h2>
+      <p>Uploaded documents, stripped previews, and generated exports are automatically deleted after <strong>{{ retention_hours|int }} hour(s)</strong> on your current plan (<strong>{{ current_plan.name }}</strong>). EXIF/GPS metadata is stripped from image previews.</p>
+
+      <h2 class="text-base font-bold text-white pt-2">4. Cookies & Zero-Logging of Slip Contents</h2>
+      <p>We use a single <code>HttpOnly</code>, <code>SameSite=Lax</code> session cookie solely to isolate your uploads from other users and enforce CSRF protection. Server logs record only HTTP method, path, status, latency, and IP—never raw OCR text, images, or filenames.</p>
+
+      <h2 class="text-base font-bold text-white pt-2">5. Operator & Information Officer (POPIA)</h2>
+      <p class="font-mono text-xs text-slate-400">
+        Legal Entity: [Your Company (Pty) Ltd] • Information Officer: [Full Name] • Contact: [privacy@yourdomain.co.za]
+      </p>
+    </section>
+
+    <section id="terms" class="bg-slate-900/50 border border-slate-800 rounded-2xl p-6 space-y-2 text-sm text-slate-300">
+      <h2 class="text-base font-bold text-white">Terms of Use Summary</h2>
+      <p>ImageSense-OCR is provided as an assistive data-extraction tool. Always verify extracted figures, tax codes, and totals before importing into Sage Pastel, Xero, or QuickBooks Online. Do not upload unlawful content or bypass plan/rate limits.</p>
+    </section>
+  </main>
+</body>
+</html>

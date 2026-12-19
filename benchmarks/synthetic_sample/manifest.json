@@ -1,0 +1,18 @@
+{
+  "dataset_name": "ImageSense Synthetic Sample",
+  "samples": [
+    {
+      "id": "sample_invoice_01",
+      "file": "../../sample_data/sample_invoice.png",
+      "category": "clean_printed_invoice",
+      "schema_id": "retail_invoice",
+      "preset": "invoice",
+      "date_order": "DMY",
+      "ground_truth": [
+        ["Item Code", "Description", "Quantity", "Unit Price", "Total"],
+        ["PRD-01", "Cloud Hosting", "2", "50.00", "100.00"],
+        ["PRD-02", "Support Plan", "1", "150.00", "150.00"]
+      ]
+    }
+  ]
+}

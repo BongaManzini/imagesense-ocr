@@ -16,10 +16,8 @@ from typing import List, Dict, Any, Optional, Union, Tuple
 from PIL import Image
 import numpy as np
 
-import ocr_engine
-import audit_engine
-import schema_templates
-import llm_validator
+from imagesense.ocr import ocr_engine, llm_validator
+from imagesense.accounting import audit_engine, schema_templates
 
 
 # Pricing constants for lightweight multimodal VLMs (e.g. Gemini 2.0 Flash)

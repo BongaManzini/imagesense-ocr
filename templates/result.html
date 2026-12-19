@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token }}">
   <title>Review & Audit Station – ImageSense OCR</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
@@ -494,6 +495,13 @@
             >
               <i data-lucide="copy" class="w-3 h-3"></i> Copy
             </button>
+            <button 
+              type="button" 
+              onclick="document.getElementById('export-settings-modal').classList.remove('hidden')" 
+              class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 flex items-center gap-1 cursor-pointer"
+            >
+              <i data-lucide="sliders" class="w-3 h-3"></i> Export Settings
+            </button>
           </div>
         </div>
 
@@ -537,7 +545,7 @@
                   {% set is_low_conf = False %}
                   {% for fc in audit.flagged_cells %}
                     {% if fc.row == row_idx and fc.col == col_idx %}
-                      {% if fc.type == 'math_mismatch' %}
+                      {% if fc.type in ['math_mismatch', 'balance_mismatch'] %}
                         {% set is_math_error = True %}
                       {% elif fc.type == 'low_confidence' %}
                         {% set is_low_conf = True %}
@@ -723,7 +731,10 @@
       try {
         const res = await fetch("/api/auto_repair", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": document.querySelector('meta[name="csrf-token"]')?.content || ""
+          },
           body: JSON.stringify({ table_data: tableData, schema_id: schemaId })
         });
         const data = await res.json();
@@ -756,7 +767,10 @@
       try {
         const res = await fetch("/api/audit", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": document.querySelector('meta[name="csrf-token"]')?.content || ""
+          },
           body: JSON.stringify({ table_data: tableData, schema_id: schemaId })
         });
         const data = await res.json();
@@ -776,14 +790,19 @@
       const batchId = "{{ batch_id }}";
 
       try {
+        const exportCfg = window._imageSenseExportConfig || null;
         const res = await fetch("/api/save_and_export", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": document.querySelector('meta[name="csrf-token"]')?.content || ""
+          },
           body: JSON.stringify({
             table_data: tableData,
             schema_id: schemaId,
             batch_id: batchId,
-            filename: "{{ filename }}"
+            filename: "{{ filename }}",
+            export_config: exportCfg
           })
         });
         const data = await res.json();
@@ -956,7 +975,10 @@
       try {
         const response = await fetch('/api/llm_refine', {
           method: 'POST',
-          headers: {'Content-Type': 'application/json'},
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]')?.content || ''
+          },
           body: JSON.stringify({
             table_data: tableData,
             schema_id: schemaId,
@@ -1032,5 +1054,101 @@
       </div>
     </div>
   </div>
+
+  <!-- Pro Upgrade Modal (shown to Free users clicking Pro-only exports/VLM) -->
+  <div id="upgrade-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-indigo-500/40 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white">Upgrade to ImageSense Pro</h3>
+        <button onclick="document.getElementById('upgrade-modal').classList.add('hidden')" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
+      </div>
+      <p class="text-xs text-slate-300 leading-relaxed">
+        Direct <strong>Sage Pastel</strong>, <strong>Xero</strong>, and <strong>QuickBooks Online</strong> exports, Audit Trail workbooks, and Cloud VLM refinement are included in the <strong>Pro SMME</strong> plan (R199/month).
+      </p>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('upgrade-modal').classList.add('hidden')" class="px-4 py-2 rounded-xl text-xs text-slate-400 hover:text-white">Maybe Later</button>
+        <a href="/pricing" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs">View Pro Plans</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export Settings Drawer/Modal (Chart-of-Accounts & Tax Codes) -->
+  <div id="export-settings-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white">Accounting Export Settings</h3>
+        <button onclick="document.getElementById('export-settings-modal').classList.add('hidden')" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
+      </div>
+      <div class="grid grid-cols-2 gap-3 text-xs">
+        <div>
+          <label class="block text-slate-400 mb-1">Account Code</label>
+          <input id="cfg-account-code" type="text" value="200" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-slate-200">
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Sage Customer Code</label>
+          <input id="cfg-customer-code" type="text" value="CASH001" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-slate-200">
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Invoice Prefix</label>
+          <input id="cfg-inv-prefix" type="text" value="INV" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-slate-200">
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Starting Number</label>
+          <input id="cfg-start-num" type="number" value="1" min="1" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-slate-200">
+        </div>
+        <div class="col-span-2">
+          <label class="block text-slate-400 mb-1">Default Supplier / Vendor</label>
+          <input id="cfg-vendor-default" type="text" value="Standard Supplier" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-slate-200">
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Xero Tax Type</label>
+          <input id="cfg-xero-tax" type="text" value="Tax on Purchases" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-slate-200">
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Sage Tax Type</label>
+          <input id="cfg-sage-tax" type="text" value="Standard Rate (15%)" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-slate-200">
+        </div>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('export-settings-modal').classList.add('hidden')" class="px-4 py-2 rounded-xl text-xs text-slate-400 hover:text-white">Cancel</button>
+        <button type="button" onclick="saveExportPreset()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer">Save & Apply</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    async function saveExportPreset() {
+      const cfg = {
+        account_code: document.getElementById('cfg-account-code').value.trim(),
+        customer_code: document.getElementById('cfg-customer-code').value.trim(),
+        invoice_prefix: document.getElementById('cfg-inv-prefix').value.trim(),
+        starting_number: parseInt(document.getElementById('cfg-start-num').value || '1', 10),
+        vendor_default: document.getElementById('cfg-vendor-default').value.trim(),
+        xero_tax_type: document.getElementById('cfg-xero-tax').value.trim(),
+        sage_tax_type: document.getElementById('cfg-sage-tax').value.trim(),
+      };
+      window._imageSenseExportConfig = cfg;
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+      await fetch('/api/export_presets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({ preset_name: 'default', config: cfg })
+      });
+      document.getElementById('export-settings-modal')?.classList.add('hidden');
+      await saveAndReExport();
+    }
+
+    (function () {
+      const allowAccounting = {{ 'true' if current_plan.allow_accounting_exports else 'false' }};
+      if (!allowAccounting) {
+        document.querySelectorAll('a[href*="/download/extracted_sage_"], a[href*="/download/extracted_xero_"], a[href*="/download/extracted_qb_"]').forEach(link => {
+          link.addEventListener('click', (e) => {
+            e.preventDefault();
+            document.getElementById('upgrade-modal')?.classList.remove('hidden');
+          });
+        });
+      }
+    })();
+  </script>
 </body>
 </html>

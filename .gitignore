@@ -49,3 +49,8 @@ bin/
 
 # Logs
 *.log
+
+# Private real-world OCR benchmark samples & generated reports (never commit customer PII)
+benchmarks/real_samples/
+benchmarks/reports/
+backups/

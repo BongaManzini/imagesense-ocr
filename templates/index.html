@@ -30,9 +30,12 @@
           <p class="text-xs text-slate-400 font-mono">SMME Document-to-Spreadsheet & Accounting Pipeline</p>
         </div>
       </div>
-      <div class="text-xs text-slate-400 flex items-center gap-2 font-mono">
+      <div class="text-xs text-slate-400 flex items-center gap-3 font-mono">
+        <a href="/pricing" class="px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">
+          Plan: {{ current_plan.name }}
+        </a>
         {% if engine_ready %}
-        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/50"></span> Neural OCR & Table Engine Active
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/50"></span> Neural OCR Active
         {% else %}
         <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span> Local Engine
         {% endif %}
@@ -61,16 +64,48 @@
         Small Business (SMME) Ready • Accounting Exports • Human-in-the-Loop
       </span>
       <h2 class="text-3xl sm:text-4xl font-extrabold text-white mt-4 tracking-tight">
-        Convert Paper & Photos into <span class="bg-gradient-to-r from-indigo-400 to-cyan-400 bg-clip-text text-transparent">Validated Spreadsheets</span>
+        {{ page_title or "Convert Paper & Photos into Validated Spreadsheets" }}
       </h2>
       <p class="text-slate-400 text-sm mt-3 max-w-2xl mx-auto">
-        Designed for small businesses, contractors, clinics, and couriers. Automatically removes phone shadows, straightens angled camera shots, validates invoice math, and exports directly to <strong>Excel, Sage Pastel, Xero, and QuickBooks</strong>.
+        {{ page_subtitle or "Designed for small businesses, contractors, clinics, and couriers. Automatically removes phone shadows, straightens angled camera shots, validates invoice math, and exports directly to Excel, Sage Pastel, Xero, and QuickBooks." }}
       </p>
+
+      <!-- iLovePDF-style Quick Tool Cards -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 text-left">
+        <a href="/till-slip-to-excel" class="p-3.5 rounded-2xl border {{ 'border-indigo-500 bg-indigo-950/30' if active_tool == 'till_slip' else 'border-slate-800 bg-slate-900/50 hover:border-slate-700' }} transition-all">
+          <div class="text-xs font-bold text-white">Till Slip → Excel</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">Retail & cash slips</div>
+        </a>
+        <a href="/bank-statement-to-csv" class="p-3.5 rounded-2xl border {{ 'border-indigo-500 bg-indigo-950/30' if active_tool == 'bank_statement' else 'border-slate-800 bg-slate-900/50 hover:border-slate-700' }} transition-all">
+          <div class="text-xs font-bold text-white">Bank PDF → CSV</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">Rand cashbooks</div>
+        </a>
+        <a href="/invoice-to-xero" class="p-3.5 rounded-2xl border {{ 'border-indigo-500 bg-indigo-950/30' if active_tool == 'invoice_xero' else 'border-slate-800 bg-slate-900/50 hover:border-slate-700' }} transition-all">
+          <div class="text-xs font-bold text-white">Invoice → Xero/Sage</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">Pro accounting sync</div>
+        </a>
+        <a href="/waybill-to-excel" class="p-3.5 rounded-2xl border {{ 'border-indigo-500 bg-indigo-950/30' if active_tool == 'waybill' else 'border-slate-800 bg-slate-900/50 hover:border-slate-700' }} transition-all">
+          <div class="text-xs font-bold text-white">Waybill → Excel</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">Logistics & PODs</div>
+        </a>
+      </div>
+    </div>
+
+    <!-- Privacy Trust Badge -->
+    <div class="mb-4 flex flex-wrap items-center justify-center gap-2 text-xs font-mono">
+      <span class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+        <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+        Auto-deleted in {{ retention_hours|int }}h • {{ "Local offline processing by default" if privacy_mode == "offline_only" else "Cloud VLM opt-in enabled" }}
+      </span>
+      <a href="/privacy" class="text-slate-400 hover:text-white underline">Privacy & POPIA</a>
+      <span class="text-slate-600">•</span>
+      <a href="/terms" class="text-slate-400 hover:text-white underline">Terms</a>
     </div>
 
     <!-- Upload & Configuration Form -->
     <div class="bg-slate-900/60 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur-xl">
       <form action="/upload" method="post" enctype="multipart/form-data" id="upload-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         
         <!-- Dropzone Area -->
         <div 
@@ -318,9 +353,44 @@
       }
     });
 
-    form.addEventListener('submit', () => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
       submitBtn.classList.add('hidden');
       loadingState.classList.remove('hidden');
+
+      try {
+        const res = await fetch(form.action, {
+          method: 'POST',
+          body: new FormData(form),
+          redirect: 'follow'
+        });
+
+        if (res.status === 202) {
+          const payload = await res.json();
+          const poll = async () => {
+            const jr = await fetch(payload.status_url);
+            const jd = await jr.json();
+            if (jd.status === 'completed' && jd.result_url) {
+              window.location.href = jd.result_url;
+            } else if (jd.status === 'failed') {
+              alert('Processing failed: ' + (jd.error || 'Unknown error'));
+              submitBtn.classList.remove('hidden');
+              loadingState.classList.add('hidden');
+            } else {
+              setTimeout(poll, 1200);
+            }
+          };
+          poll();
+          return;
+        }
+
+        const html = await res.text();
+        document.open();
+        document.write(html);
+        document.close();
+      } catch (err) {
+        form.submit();
+      }
     });
   </script>
 </body>

@@ -1,6 +1,56 @@
 version: "3.8"
 
 services:
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: imagesense-caddy
+    restart: unless-stopped
+    depends_on:
+      imagesense-ocr:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - DOMAIN=${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: imagesense-redis
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
   imagesense-ocr:
     build:
       context: .
@@ -8,21 +58,40 @@ services:
     image: imagesense-ocr:latest
     container_name: imagesense-ocr-app
     restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
     ports:
-      - "5000:5000"
+      - "${BIND_HOST:-127.0.0.1}:5000:5000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=256M
     environment:
       - FLASK_ENV=production
+      - FLASK_SECRET_KEY=${FLASK_SECRET_KEY:?FLASK_SECRET_KEY is required}
+      - TRUST_PROXY_HOPS=${TRUST_PROXY_HOPS:-1}
+      - FORCE_HSTS=${FORCE_HSTS:-true}
+      - SENTRY_DSN=${SENTRY_DSN:-}
       - PYTHONUNBUFFERED=1
+      - IMAGESENSE_PRIVACY_MODE=${IMAGESENSE_PRIVACY_MODE:-offline_only}
+      - RETENTION_HOURS=${RETENTION_HOURS:-48}
+      - ASYNC_MODE=${ASYNC_MODE:-async}
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=${DATABASE_URL:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.0-flash}
       - DEFAULT_TIER=free
-      - GUNICORN_WORKERS=3
+      - GUNICORN_WORKERS=2
       - GUNICORN_TIMEOUT=120
     volumes:
-      # Persistent bind mounts for uploaded receipts and generated Excel / Accounting files
       - ./uploads:/app/uploads
       - ./processed:/app/processed
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5000/"]
+      test: ["CMD", "curl", "-f", "http://localhost:5000/healthz"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -30,8 +99,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "2.0"
-          memory: 2048M
+          cpus: "1.5"
+          memory: 1536M
         reservations:
           cpus: "0.5"
           memory: 512M
@@ -40,3 +109,7 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

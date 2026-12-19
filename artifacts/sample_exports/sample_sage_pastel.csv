@@ -1,0 +1,4 @@
+RecordType,AccountCode,Date,Reference,ItemCode,Description,Quantity,UnitPrice,TaxType,LineTotal
+LINE,CASH001,2026-12-19,INV-1,SKU-001,2L Cooking Oil,2,45.50,Standard Rate (15%),91.00
+LINE,CASH001,2026-12-19,INV-2,SKU-002,10kg Maize Meal,1,120.00,Standard Rate (15%),120.00
+LINE,CASH001,2026-12-19,INV-3,SKU-003,Damaged Stock Credit Note,1,-35.00,Standard Rate (15%),-35.00

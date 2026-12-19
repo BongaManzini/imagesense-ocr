@@ -18,9 +18,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-# Local SMME Schema Templates and Audit Engine
-import audit_engine
-import schema_templates
+# Local SMME Schema Templates, Audit Engine, and Security Utilities
+from imagesense.accounting import audit_engine, schema_templates
+from imagesense.infra import security_utils
+
+# Enforce decompression bomb limit on Pillow
+Image.MAX_IMAGE_PIXELS = security_utils.MAX_IMAGE_PIXELS
 
 # OpenCV for image enhancement and deskewing
 try:
@@ -71,7 +74,7 @@ def locate_tesseract() -> Tuple[Optional[str], Optional[str]]:
     Auto-discovers the Tesseract executable and tessdata directory across
     local project directory, virtualenv, user local, and system paths.
     """
-    base_dir = os.path.abspath(os.path.dirname(__file__))
+    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
     bin_candidates = [
         os.path.join(base_dir, "bin", "tesseract"),
@@ -907,7 +910,12 @@ def perform_high_accuracy_ocr(
         if not PDF2IMAGE_AVAILABLE:
             raise RuntimeError("pdf2image/poppler is required to process PDF documents.")
         try:
-            pages = convert_from_path(file_path_or_image, first_page=pdf_page, last_page=pdf_page, dpi=200)
+            pages = convert_from_path(
+                file_path_or_image,
+                first_page=pdf_page,
+                last_page=pdf_page,
+                dpi=security_utils.PDF_RENDER_DPI
+            )
             if not pages:
                 raise ValueError(f"Could not load page {pdf_page} from PDF: {source_filename}")
             image_to_process = pages[0]
@@ -1086,21 +1094,22 @@ def process_document_all_pages(
     if not PDF2IMAGE_AVAILABLE:
         raise RuntimeError("pdf2image/poppler is required to process PDF documents.")
 
-    # Determine total page count
+    # Determine total page count via pypdf or pdfinfo_from_path
     total_pages = 1
     try:
         import pypdf
         reader = pypdf.PdfReader(file_path)
-        total_pages = len(reader.pages)
+        total_pages = max(1, len(reader.pages))
     except Exception:
         try:
-            test_pages = convert_from_path(file_path, first_page=1, last_page=1)
-            total_pages = 1
+            from pdf2image import pdfinfo_from_path
+            info = pdfinfo_from_path(file_path)
+            total_pages = max(1, int(info.get("Pages", 1)))
         except Exception:
             total_pages = 1
 
-    if max_pages and max_pages > 0:
-        total_pages = min(total_pages, max_pages)
+    effective_max = min(max_pages, security_utils.MAX_PDF_PAGES) if (max_pages and max_pages > 0) else security_utils.MAX_PDF_PAGES
+    total_pages = min(total_pages, effective_max)
 
     results = []
     for page_num in range(1, total_pages + 1):
@@ -1216,7 +1225,12 @@ def batch_process_files(
 # Multi-Format Export Functions
 # ---------------------------------------------------------------------------
 
-def export_to_excel(table_data: List[List[str]], output_path: str, title: str = "Extracted Data") -> str:
+def export_to_excel(
+    table_data: List[List[str]],
+    output_path: str,
+    title: str = "Extracted Data",
+    provenance: Optional[List[Dict[str, Any]]] = None
+) -> str:
     """
     Exports structured table data into a professionally styled Excel workbook.
     Features:
@@ -1267,7 +1281,11 @@ def export_to_excel(table_data: List[List[str]], output_path: str, title: str = 
                         cell_val = float(clean_num) if "." in clean_num else int(clean_num)
                         alignment = right_align
                     except ValueError:
-                        cell_val = val_str
+                        cell_val = security_utils.sanitize_spreadsheet_cell(val_str)
+                else:
+                    cell_val = security_utils.sanitize_spreadsheet_cell(val_str)
+            else:
+                cell_val = security_utils.sanitize_spreadsheet_cell(val_str)
 
             cell = ws.cell(row=row_idx, column=col_idx, value=cell_val)
             cell.border = thin_border
@@ -1293,6 +1311,27 @@ def export_to_excel(table_data: List[List[str]], output_path: str, title: str = 
             if len(v) > max_len:
                 max_len = len(v)
         ws.column_dimensions[col_letter].width = max(max_len + 4, 12)
+
+    # Optional Audit Trail worksheet for cell-level provenance
+    if provenance:
+        ws_audit = wb.create_sheet(title="Audit Trail")
+        audit_headers = ["Row", "Col", "Value", "Source", "Updated At", "Actor"]
+        for c_idx, h in enumerate(audit_headers, start=1):
+            c = ws_audit.cell(row=1, column=c_idx, value=h)
+            c.font = header_font
+            c.fill = header_fill
+            c.alignment = center_align
+        for r_idx, entry in enumerate(provenance, start=2):
+            vals = [
+                entry.get("row", ""),
+                entry.get("col", ""),
+                security_utils.sanitize_spreadsheet_cell(entry.get("value", "")),
+                entry.get("source", ""),
+                entry.get("updated_at", ""),
+                entry.get("actor", ""),
+            ]
+            for c_idx, v in enumerate(vals, start=1):
+                ws_audit.cell(row=r_idx, column=c_idx, value=v).font = regular_font
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     wb.save(output_path)
@@ -1375,7 +1414,11 @@ def export_batch_to_excel(batch_result: Dict[str, Any], output_path: str, title:
             table_data = page_data.get("table_data", [])
             for r_idx, r in enumerate(table_data, start=1):
                 for c_idx, cell_value in enumerate(r, start=1):
-                    cell = ws_doc.cell(row=r_idx, column=c_idx, value=cell_value)
+                    cell = ws_doc.cell(
+                        row=r_idx,
+                        column=c_idx,
+                        value=security_utils.sanitize_spreadsheet_cell(cell_value)
+                    )
                     cell.border = thin_border
                     if r_idx == 1:
                         cell.font = header_font
@@ -1397,6 +1440,27 @@ def export_batch_to_excel(batch_result: Dict[str, Any], output_path: str, title:
         max_l = max(len(str(c.value or "")) for c in col)
         col_letter = get_column_letter(col[0].column)
         ws_summary.column_dimensions[col_letter].width = max(max_l + 4, 12)
+
+    # Optional Audit Trail worksheet for cell-level provenance
+    if provenance:
+        ws_audit = wb.create_sheet(title="Audit Trail")
+        audit_headers = ["Row", "Col", "Value", "Source", "Updated At", "Actor"]
+        for c_idx, h in enumerate(audit_headers, start=1):
+            c = ws_audit.cell(row=1, column=c_idx, value=h)
+            c.font = header_font
+            c.fill = header_fill
+            c.alignment = center_align
+        for r_idx, entry in enumerate(provenance, start=2):
+            vals = [
+                entry.get("row", ""),
+                entry.get("col", ""),
+                security_utils.sanitize_spreadsheet_cell(entry.get("value", "")),
+                entry.get("source", ""),
+                entry.get("updated_at", ""),
+                entry.get("actor", ""),
+            ]
+            for c_idx, v in enumerate(vals, start=1):
+                ws_audit.cell(row=r_idx, column=c_idx, value=v).font = regular_font
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     wb.save(output_path)
@@ -1448,12 +1512,12 @@ def export_batch_to_zip(batch_result: Dict[str, Any], zip_output_path: str, temp
 
 
 def export_to_csv(table_data: List[List[str]], output_path: str) -> str:
-    """Exports table data to UTF-8 encoded CSV."""
+    """Exports table data to UTF-8 encoded CSV with formula-injection protection."""
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     with open(output_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         for row in table_data:
-            writer.writerow(row)
+            writer.writerow([security_utils.sanitize_spreadsheet_cell(cell) for cell in row])
     return output_path
 
 
@@ -1490,7 +1554,13 @@ def export_to_docx(table_data: List[List[str]], raw_text: str, output_path: str,
     return output_path
 
 
-def export_to_json(table_data: List[List[str]], raw_text: str, confidence: float, output_path: str) -> str:
+def export_to_json(
+    table_data: List[List[str]],
+    raw_text: str,
+    confidence: float,
+    output_path: str,
+    provenance: Optional[List[Dict[str, Any]]] = None
+) -> str:
     """Exports OCR results to structured JSON."""
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     payload = {
@@ -1500,40 +1570,52 @@ def export_to_json(table_data: List[List[str]], raw_text: str, confidence: float
         "headers": table_data[0] if table_data else [],
         "rows": table_data[1:] if len(table_data) > 1 else [],
         "full_table": table_data,
-        "raw_text": raw_text
+        "raw_text": raw_text,
+        "provenance": provenance or []
     }
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2, ensure_ascii=False)
     return output_path
 
 
-def export_to_sage_pastel(table_data: List[List[str]], output_path: str, doc_type: str = "Tax Invoice") -> str:
+def export_to_sage_pastel(
+    table_data: List[List[str]],
+    output_path: str,
+    doc_type: str = "Tax Invoice",
+    mapping_config: Optional[Any] = None
+) -> str:
     """Exports table data to Sage Pastel / Sage Business Cloud CSV format."""
-    return schema_templates.export_to_sage_pastel_csv(table_data, output_path, doc_type=doc_type)
+    return schema_templates.export_to_sage_pastel_csv(
+        table_data, output_path, doc_type=doc_type, mapping_config=mapping_config
+    )
 
 
 def export_to_xero(
     table_data: List[List[str]],
     output_path: str,
-    contact_name: str = "Standard Supplier",
-    invoice_number: str = "INV-OCR-001",
-    invoice_date: str = ""
+    contact_name: Optional[str] = None,
+    invoice_number: Optional[str] = None,
+    invoice_date: str = "",
+    mapping_config: Optional[Any] = None
 ) -> str:
     """Exports table data to Xero Bill / Invoice Import CSV format."""
     return schema_templates.export_to_xero_csv(
-        table_data, output_path, contact_name=contact_name, invoice_number=invoice_number, invoice_date=invoice_date
+        table_data, output_path, contact_name=contact_name, invoice_number=invoice_number,
+        invoice_date=invoice_date, mapping_config=mapping_config
     )
 
 
 def export_to_quickbooks(
     table_data: List[List[str]],
     output_path: str,
-    vendor_name: str = "Supplier",
-    invoice_no: str = "BILL-001",
-    invoice_date: str = ""
+    vendor_name: Optional[str] = None,
+    invoice_no: Optional[str] = None,
+    invoice_date: str = "",
+    mapping_config: Optional[Any] = None
 ) -> str:
     """Exports table data to QuickBooks Online Bill Import CSV format."""
     return schema_templates.export_to_quickbooks_csv(
-        table_data, output_path, vendor_name=vendor_name, invoice_no=invoice_no, invoice_date=invoice_date
+        table_data, output_path, vendor_name=vendor_name, invoice_no=invoice_no,
+        invoice_date=invoice_date, mapping_config=mapping_config
     )
 

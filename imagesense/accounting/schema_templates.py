@@ -18,7 +18,47 @@ Also provides direct export formatters for leading SME accounting packages:
 import os
 import re
 import csv
+from dataclasses import dataclass, asdict
 from typing import List, Dict, Any, Optional, Tuple
+from imagesense.accounting import audit_engine
+from imagesense.infra import security_utils
+
+
+@dataclass
+class ExportMappingConfig:
+    """Configurable per-client Chart-of-Accounts & Tax mapping for accounting CSV exports."""
+    account_code: str = "200"
+    customer_code: str = "CASH001"
+    sage_tax_type: str = "Standard Rate (15%)"
+    xero_tax_type: str = "Tax on Purchases"
+    qbo_tax_code: str = "Standard"
+    invoice_prefix: str = "INV"
+    starting_number: int = 1
+    vendor_default: str = "Standard Supplier"
+    currency: str = "ZAR"
+
+    @classmethod
+    def from_dict(cls, data: Optional[Dict[str, Any]]) -> "ExportMappingConfig":
+        if not isinstance(data, dict):
+            return cls()
+        try:
+            start_num = max(1, int(data.get("starting_number", 1)))
+        except (TypeError, ValueError):
+            start_num = 1
+        return cls(
+            account_code=str(data.get("account_code") or "200").strip()[:32],
+            customer_code=str(data.get("customer_code") or "CASH001").strip()[:32],
+            sage_tax_type=str(data.get("sage_tax_type") or "Standard Rate (15%)").strip()[:64],
+            xero_tax_type=str(data.get("xero_tax_type") or "Tax on Purchases").strip()[:64],
+            qbo_tax_code=str(data.get("qbo_tax_code") or "Standard").strip()[:64],
+            invoice_prefix=str(data.get("invoice_prefix") or "INV").strip()[:16],
+            starting_number=start_num,
+            vendor_default=str(data.get("vendor_default") or "Standard Supplier").strip()[:80],
+            currency=str(data.get("currency") or "ZAR").strip()[:8],
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
 
 
 SCHEMAS: Dict[str, Dict[str, Any]] = {
@@ -452,25 +492,51 @@ def map_columns_to_schema(
 # Direct Accounting Software Export Templates
 # ---------------------------------------------------------------------------
 
+def _format_accounting_number(raw_val: str, default: str = "0.00") -> str:
+    """Parses US/ZA/EU numbers (preserving negatives) and formats as dot-decimal."""
+    parsed = audit_engine.parse_number_safe(raw_val)
+    if parsed is None:
+        return default
+    return f"{parsed:.2f}"
+
+
+def _format_accounting_qty(raw_val: str, default: str = "1") -> str:
+    parsed = audit_engine.parse_number_safe(raw_val)
+    if parsed is None:
+        return default
+    return str(int(parsed)) if parsed.is_integer() else f"{parsed:g}"
+
+
+def _format_accounting_date(raw_val: str) -> str:
+    if not raw_val:
+        return ""
+    iso, valid = audit_engine.parse_date_safe(raw_val)
+    return iso if (valid and iso) else raw_val
+
+
 def export_to_sage_pastel_csv(
     table_data: List[List[str]],
     output_path: str,
     doc_type: str = "Tax Invoice",
-    customer_code: str = "CASH001"
+    customer_code: Optional[str] = None,
+    mapping_config: Optional[ExportMappingConfig] = None
 ) -> str:
     """
-    Generates a Sage Pastel / Sage Business Cloud compatible CSV file.
-    Format adheres to Sage Pastel partner/cloud lines:
-    [Header/Line Flag, Customer/Supplier Code, Document Date, Document Number, Item Code, Description, Quantity, Unit Price, Inclusive, Tax Type]
+    Generates a Sage Pastel / Sage Business Cloud compatible CSV file (UTF-8 with BOM).
     """
+    cfg = mapping_config or ExportMappingConfig()
+    eff_customer = customer_code or cfg.customer_code
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
 
     mapping, _ = map_columns_to_schema(table_data[0] if table_data else [], "retail_invoice")
+    date_col_idx = next(
+        (i for i, h in enumerate(table_data[0]) if "date" in str(h).lower()),
+        None
+    ) if table_data else None
     rows = table_data[1:] if len(table_data) > 1 else []
 
-    with open(output_path, "w", newline="", encoding="utf-8") as f:
+    with open(output_path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
-        # Sage Header Definition
         writer.writerow([
             "RecordType", "AccountCode", "Date", "Reference",
             "ItemCode", "Description", "Quantity", "UnitPrice", "TaxType", "LineTotal"
@@ -488,15 +554,25 @@ def export_to_sage_pastel_csv(
             raw_qty = get_col("Quantity", "1")
             raw_price = get_col("Unit Price", "0.00")
             raw_total = get_col("Total", "0.00")
+            raw_date = str(row[date_col_idx]).strip() if (date_col_idx is not None and date_col_idx < len(row)) else ""
 
-            # Clean numeric values
-            clean_qty = re.sub(r"[^\d.]", "", raw_qty) or "1"
-            clean_price = re.sub(r"[^\d.]", "", raw_price.replace(",", "")) or "0.00"
-            clean_total = re.sub(r"[^\d.]", "", raw_total.replace(",", "")) or "0.00"
+            clean_qty = _format_accounting_qty(raw_qty, "1")
+            clean_price = _format_accounting_number(raw_price, "0.00")
+            clean_total = _format_accounting_number(raw_total, "0.00")
+            clean_date = _format_accounting_date(raw_date)
+            ref_num = cfg.starting_number + r_idx - 1
 
             writer.writerow([
-                "LINE", customer_code, "", f"INV-{r_idx}",
-                item_code, desc, clean_qty, clean_price, "Standard Rate (15%)", clean_total
+                "LINE",
+                security_utils.sanitize_spreadsheet_cell(eff_customer),
+                clean_date,
+                security_utils.sanitize_spreadsheet_cell(f"{cfg.invoice_prefix}-{ref_num}"),
+                security_utils.sanitize_spreadsheet_cell(item_code),
+                security_utils.sanitize_spreadsheet_cell(desc),
+                clean_qty,
+                clean_price,
+                security_utils.sanitize_spreadsheet_cell(cfg.sage_tax_type),
+                clean_total
             ])
 
     return output_path
@@ -505,23 +581,28 @@ def export_to_sage_pastel_csv(
 def export_to_xero_csv(
     table_data: List[List[str]],
     output_path: str,
-    contact_name: str = "Standard Supplier",
-    invoice_number: str = "INV-OCR-001",
-    invoice_date: str = ""
+    contact_name: Optional[str] = None,
+    invoice_number: Optional[str] = None,
+    invoice_date: str = "",
+    mapping_config: Optional[ExportMappingConfig] = None
 ) -> str:
     """
-    Generates a Xero Bill / Invoice Import CSV file.
+    Generates a Xero Bill / Invoice Import CSV file (UTF-8 with BOM).
     Official Xero Format:
     *ContactName, EmailAddress, POAddressLine1, *InvoiceNumber, Reference,
     *InvoiceDate, *DueDate, Total, InventoryItemCode, *Description, *Quantity,
     *UnitAmount, Discount, *AccountCode, *TaxType
     """
+    cfg = mapping_config or ExportMappingConfig()
+    eff_contact = contact_name or cfg.vendor_default
+    eff_inv = invoice_number or f"{cfg.invoice_prefix}-OCR-{cfg.starting_number:03d}"
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
 
     mapping, _ = map_columns_to_schema(table_data[0] if table_data else [], "retail_invoice")
     rows = table_data[1:] if len(table_data) > 1 else []
+    norm_date = _format_accounting_date(invoice_date)
 
-    with open(output_path, "w", newline="", encoding="utf-8") as f:
+    with open(output_path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
         writer.writerow([
             "*ContactName", "EmailAddress", "POAddressLine1", "*InvoiceNumber", "Reference",
@@ -542,13 +623,26 @@ def export_to_xero_csv(
             raw_price = get_col("Unit Price", "0.00")
             raw_total = get_col("Total", "")
 
-            clean_qty = re.sub(r"[^\d.]", "", raw_qty) or "1"
-            clean_price = re.sub(r"[^\d.]", "", raw_price.replace(",", "")) or "0.00"
+            clean_qty = _format_accounting_qty(raw_qty, "1")
+            clean_price = _format_accounting_number(raw_price, "0.00")
+            clean_total = _format_accounting_number(raw_total, "") if raw_total else ""
 
             writer.writerow([
-                contact_name, "", "", invoice_number, "ImageSense-OCR",
-                invoice_date, "", raw_total, item_code, desc,
-                clean_qty, clean_price, "", "200", "Tax on Purchases"
+                security_utils.sanitize_spreadsheet_cell(eff_contact),
+                "",
+                "",
+                security_utils.sanitize_spreadsheet_cell(eff_inv),
+                "ImageSense-OCR",
+                security_utils.sanitize_spreadsheet_cell(norm_date),
+                "",
+                clean_total,
+                security_utils.sanitize_spreadsheet_cell(item_code),
+                security_utils.sanitize_spreadsheet_cell(desc),
+                clean_qty,
+                clean_price,
+                "",
+                security_utils.sanitize_spreadsheet_cell(cfg.account_code),
+                security_utils.sanitize_spreadsheet_cell(cfg.xero_tax_type)
             ])
 
     return output_path
@@ -557,22 +651,27 @@ def export_to_xero_csv(
 def export_to_quickbooks_csv(
     table_data: List[List[str]],
     output_path: str,
-    vendor_name: str = "Supplier",
-    invoice_no: str = "BILL-001",
-    invoice_date: str = ""
+    vendor_name: Optional[str] = None,
+    invoice_no: Optional[str] = None,
+    invoice_date: str = "",
+    mapping_config: Optional[ExportMappingConfig] = None
 ) -> str:
     """
-    Generates a QuickBooks Online Bill / Expense Import CSV file.
+    Generates a QuickBooks Online Bill / Expense Import CSV file (UTF-8 with BOM).
     Format:
     *Vendor, *InvoiceNo, *InvoiceDate, *DueDate, *Terms, *Location,
     *Item, *Description, *Quantity, *Rate, *Amount, *TaxCode
     """
+    cfg = mapping_config or ExportMappingConfig()
+    eff_vendor = vendor_name or cfg.vendor_default
+    eff_bill = invoice_no or f"{cfg.invoice_prefix}-{cfg.starting_number:03d}"
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
 
     mapping, _ = map_columns_to_schema(table_data[0] if table_data else [], "retail_invoice")
     rows = table_data[1:] if len(table_data) > 1 else []
+    norm_date = _format_accounting_date(invoice_date)
 
-    with open(output_path, "w", newline="", encoding="utf-8") as f:
+    with open(output_path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
         writer.writerow([
             "*Vendor", "*InvoiceNo", "*InvoiceDate", "*DueDate", "*Terms",
@@ -592,13 +691,23 @@ def export_to_quickbooks_csv(
             raw_price = get_col("Unit Price", "0.00")
             raw_total = get_col("Total", "0.00")
 
-            clean_qty = re.sub(r"[^\d.]", "", raw_qty) or "1"
-            clean_price = re.sub(r"[^\d.]", "", raw_price.replace(",", "")) or "0.00"
-            clean_total = re.sub(r"[^\d.]", "", raw_total.replace(",", "")) or "0.00"
+            clean_qty = _format_accounting_qty(raw_qty, "1")
+            clean_price = _format_accounting_number(raw_price, "0.00")
+            clean_total = _format_accounting_number(raw_total, "0.00")
 
             writer.writerow([
-                vendor_name, invoice_no, invoice_date, "", "Net 30",
-                "Main", item_code, desc, clean_qty, clean_price, clean_total, "Standard"
+                security_utils.sanitize_spreadsheet_cell(eff_vendor),
+                security_utils.sanitize_spreadsheet_cell(eff_bill),
+                security_utils.sanitize_spreadsheet_cell(norm_date),
+                "",
+                "Net 30",
+                "Main",
+                security_utils.sanitize_spreadsheet_cell(item_code),
+                security_utils.sanitize_spreadsheet_cell(desc),
+                clean_qty,
+                clean_price,
+                clean_total,
+                security_utils.sanitize_spreadsheet_cell(cfg.qbo_tax_code)
             ])
 
     return output_path

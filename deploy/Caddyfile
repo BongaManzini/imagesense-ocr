@@ -1,0 +1,22 @@
+# Minimal Caddy 2 reverse proxy for ImageSense-OCR on a single VPS
+# Set DOMAIN in .env (e.g. ocr.yourdomain.co.za) or use ":80" for local HTTP testing.
+{$DOMAIN:localhost} {
+    encode gzip zstd
+
+    request_body {
+        max_size 64MB
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    reverse_proxy imagesense-ocr:5000 {
+        # Caddy sets X-Forwarded-For, X-Forwarded-Proto, and X-Forwarded-Host automatically
+        flush_interval -1
+    }
+}

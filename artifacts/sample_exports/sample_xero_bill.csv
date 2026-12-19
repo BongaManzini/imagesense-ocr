@@ -1,0 +1,4 @@
+*ContactName,EmailAddress,POAddressLine1,*InvoiceNumber,Reference,*InvoiceDate,*DueDate,Total,InventoryItemCode,*Description,*Quantity,*UnitAmount,Discount,*AccountCode,*TaxType
+Ubuntu Wholesalers,,,INV-2026-001,ImageSense-OCR,2026-12-19,,91.00,SKU-001,2L Cooking Oil,2,45.50,,200,Tax on Purchases
+Ubuntu Wholesalers,,,INV-2026-001,ImageSense-OCR,2026-12-19,,120.00,SKU-002,10kg Maize Meal,1,120.00,,200,Tax on Purchases
+Ubuntu Wholesalers,,,INV-2026-001,ImageSense-OCR,2026-12-19,,-35.00,SKU-003,Damaged Stock Credit Note,1,-35.00,,200,Tax on Purchases

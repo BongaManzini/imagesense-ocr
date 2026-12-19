@@ -1,0 +1,35 @@
+{
+  "number_cases": [
+    {"input": "R1,250.00", "expected": 1250.0},
+    {"input": "$99.95", "expected": 99.95},
+    {"input": "€12,50", "expected": 12.5},
+    {"input": "£1.250,00", "expected": 1250.0},
+    {"input": "¥500", "expected": 500.0},
+    {"input": "₹1,000.50", "expected": 1000.5},
+    {"input": "(150.00)", "expected": -150.0}
+  ],
+  "date_cases": [
+    {"input": "04/05/2026", "order": "DMY", "expected": "2026-05-04", "valid": true},
+    {"input": "04/05/2026", "order": "MDY", "expected": "2026-04-05", "valid": true},
+    {"input": "2026-12-19", "order": "DMY", "expected": "2026-12-19", "valid": true},
+    {"input": "31/02/2026", "order": "DMY", "expected": "31/02/2026", "valid": false}
+  ],
+  "ocr_repair_cases": [
+    {"input": "1O.OO", "expected": "10.00"},
+    {"input": "PRD-O1", "expected": "PRD-01"},
+    {"input": "12l5", "expected": "1215"}
+  ],
+  "formula_sanitization_cases": [
+    {"input": "=CMD|' /C calc'!A0", "expected": "'=CMD|' /C calc'!A0"},
+    {"input": "@SUM(1,2)", "expected": "'@SUM(1,2)"},
+    {"input": "\u200b=CMD|' /C calc'!A0", "expected": "'\u200b=CMD|' /C calc'!A0"},
+    {"input": "\ufeff@SUM(1,2)", "expected": "'\ufeff@SUM(1,2)"},
+    {"input": "-45.00", "expected": "-45.00"},
+    {"input": "(150.00)", "expected": "(150.00)"}
+  ],
+  "math_table": [
+    ["Description", "Quantity", "Unit Price", "Total"],
+    ["Cooking Oil", "4", "R45.50", "R182.00"],
+    ["Maize Meal", "2", "R120.00", "R250.00"]
+  ]
+}

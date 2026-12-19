@@ -19,10 +19,13 @@ from tkinter import ttk, filedialog, messagebox
 from typing import Optional, List, Dict, Any
 from PIL import Image, ImageTk
 
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
 # Import core high-accuracy OCR engine, audit engine, and SMME schemas
-import ocr_engine
-import audit_engine
-import schema_templates
+from imagesense.ocr import ocr_engine
+from imagesense.accounting import audit_engine, schema_templates
 
 
 class ImageSenseDesktopGUI(tk.Tk):
@@ -56,7 +59,7 @@ class ImageSenseDesktopGUI(tk.Tk):
         self.build_status_bar()
 
         # Load sample file if available
-        sample_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "sample_data", "sample_invoice.png"))
+        sample_path = os.path.abspath(os.path.join(ROOT_DIR, "sample_data", "sample_invoice.png"))
         if os.path.exists(sample_path):
             self.load_file(sample_path)
 

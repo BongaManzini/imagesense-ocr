@@ -1,0 +1,142 @@
+name: ImageSense-OCR CI & Security Pipeline
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  python-test-and-benchmark:
+    name: Python Tests, Parity Fixtures & TEDS Benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install OCR & PDF system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            tesseract-ocr \
+            tesseract-ocr-eng \
+            poppler-utils \
+            libgl1 \
+            libglib2.0-0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Python pipeline & security regression tests
+        env:
+          ASYNC_MODE: sync
+          IMAGESENSE_PRIVACY_MODE: offline_only
+        run: python -m unittest discover -s tests -p "test_*.py"
+
+      - name: Run synthetic TEDS & math-verification benchmark
+        run: python benchmarks/teds_evaluator.py
+
+  kotlin-test:
+    name: Kotlin / JVM Tests & Parity Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Kotlin unit & parity tests
+        working-directory: kotlin
+        run: gradle :core:test --no-daemon
+
+  security-and-sast:
+    name: Secret Scan, SAST & Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history for secret scanning
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scanning (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # Tune via .gitleaks.toml allowlists (path/commit-scoped) rather than disabling the scan.
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install SAST & dependency audit tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install ruff bandit pip-audit
+
+      - name: Run Ruff lint checks
+        # Focus on bug-prone/security rules (E9, F, S) first; expand to full ruleset as needed.
+        run: ruff check --select E9,F63,F7,F82 .
+
+      - name: Run Bandit Python security scan
+        # -ll = Medium/High severity only; tune with -i (confidence) or per-line `# nosec BXXX` with justification.
+        run: bandit -r . -x ./kotlin,./venv,./uploads,./processed -ll
+
+      - name: Run pip-audit on requirements.txt
+        # Use `--ignore-vuln CVE-XXXX` with an expiry comment only when no upstream fix exists.
+        run: pip-audit -r requirements.txt
+
+      - name: Trivy filesystem scan (Python, Kotlin & Docker configs)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          severity: "CRITICAL,HIGH"
+          # Set ignore-unfixed: false for stricter compliance; add time-bound entries to .trivyignore if needed.
+          ignore-unfixed: true
+          exit-code: "1"
+
+  docker-build-and-scan:
+    name: Docker Build & Trivy Image Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml syntax
+        env:
+          FLASK_SECRET_KEY: "ci-validation-placeholder-key-1234"
+        run: docker compose config -q
+
+      - name: Build Docker image
+        run: docker build -t imagesense-ocr:ci .
+
+      - name: Trivy container image scan (fail on Critical/High)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "imagesense-ocr:ci"
+          format: "table"
+          severity: "CRITICAL,HIGH"
+          # Keep exit-code: 1 and CRITICAL,HIGH; use `ignore-unfixed: true` or `.trivyignore` with CVE expiry dates
+          # for upstream OS packages without patches rather than lowering the severity gate.
+          ignore-unfixed: true
+          exit-code: "1"
