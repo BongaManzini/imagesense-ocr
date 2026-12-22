@@ -1,0 +1,16 @@
+[package]
+name = "imagesense-core"
+version = "0.1.0"
+edition = "2021"
+description = "Core document ingestion, auto-schema detection, custom template mapping, UIF/audit reconciliation, HR digitization, and multi-format export engine."
+
+[dependencies]
+calamine = "0.40"
+csv = "1.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+regex = "1.11"
+rust_xlsxwriter = "0.79"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1.11", features = ["v4"] }
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
